@@ -298,10 +298,37 @@ export function readSheetRows(buffer: ArrayBuffer): Record<string, unknown>[] {
 
 // 배달앱(요기요 등)에서 내려받는 브랜드 단위 주문 리포트.
 // 프랜차이즈명/가게명/메뉴유형(MENU|OPTION)/날짜/주문ID 컬럼이 있는 원본 export 형식을 그대로 지원한다.
-// MENU 행만 실제 매출을 담고 있고, OPTION 행(사이즈/도우 선택 등)은 그 아래 딸린
-// 옵션 선택일 뿐이라 매출 집계에서 제외한다 (이미 상위 MENU 행의 주문금액에 포함됨).
-// 다만 반반피자류의 "맛 선택" 옵션(예: "더블치즈 피자")은 조합 통계용으로 따로 모은다.
+// MENU 행의 주문금액은 메뉴 기본가 × 수량뿐이고, OPTION 행(사이즈 변경/도우/추가 메뉴 등)의
+// 주문금액은 거기에 포함돼 있지 않다 — 요기요 "주문별" 리포트의 주문당 메뉴금액과 맞춰 보면
+// 주문마다 MENU 합 + OPTION 합이 정확히 일치한다(2026-08 주문 85건 전부 확인). 그래서 옵션
+// 금액도 매출에 더한다. 배민 쪽 상품 금액이 옵션까지 반영된 값인 것과 같은 기준이다.
+// 반반피자류의 "맛 선택" 옵션(예: "더블치즈 피자")은 조합 통계용으로 따로 모은다.
 // 건단가 계산을 위해 (매장, 날짜)별 고유 주문ID 개수도 함께 집계한다.
+// 주의: 이 리포트에는 주문상태 컬럼이 없어 취소된 주문도 섞여 있다 — 걸러낼 방법이 없어
+// 건수·매출이 요기요 화면의 완료 주문 기준 숫자보다 조금 크게 나온다.
+
+// 한 주문의 옵션 금액 합계를 그 주문의 메뉴들에 나눠 붙인다. OPTION 행에는 어느 메뉴에 딸린
+// 옵션인지 표시가 없어서, 옵션이 붙는 메뉴인 피자에 (피자가 없으면 전체 메뉴에) 메뉴 금액
+// 비율대로 나눈다. 대부분의 주문은 피자가 한 판이라 나눌 것 없이 그대로 붙는다.
+// 반환값은 menus와 같은 순서의 추가 금액이고, 합계는 항상 optionTotal과 같다.
+function splitOptionRevenue(menus: { category: string; revenue: number }[], optionTotal: number): number[] {
+  const extras = menus.map(() => 0);
+  if (optionTotal === 0 || menus.length === 0) return extras;
+  const pizzaIdx = menus.map((m, i) => (m.category === "피자" ? i : -1)).filter((i) => i >= 0);
+  const targets = pizzaIdx.length > 0 ? pizzaIdx : menus.map((_, i) => i);
+  const weightSum = targets.reduce((sum, i) => sum + menus[i].revenue, 0);
+  let remaining = optionTotal;
+  targets.forEach((i, n) => {
+    const isLast = n === targets.length - 1;
+    const share = isLast
+      ? remaining
+      : Math.round(weightSum > 0 ? (optionTotal * menus[i].revenue) / weightSum : optionTotal / targets.length);
+    extras[i] = share;
+    remaining -= share;
+  });
+  return extras;
+}
+
 function parseBrandOrderReport(raw: Record<string, unknown>[]): ParsedSalesReport {
   const CHANNEL = "요기요";
   const productGroups = new Map<string, ParsedSalesRow>();
@@ -381,12 +408,23 @@ function parseBrandOrderReport(raw: Record<string, unknown>[]): ParsedSalesRepor
       }
     }
 
-    for (const record of menuRows) {
-      const productName = normalizeMenuName(String(record["메뉴명"] ?? ""));
-      if (!productName) continue;
+    const menus = menuRows
+      .map((record) => {
+        const productName = normalizeMenuName(String(record["메뉴명"] ?? ""));
+        return {
+          productName,
+          category: categorizeMenuName(productName),
+          qty: toNumber(record["메뉴or옵션수량"]),
+          revenue: toNumber(record["주문금액"]),
+        };
+      })
+      .filter((m) => m.productName);
+    const optionTotal = optionRows.reduce((sum, r) => sum + toNumber(r["주문금액"]), 0);
+    const optionExtras = splitOptionRevenue(menus, optionTotal);
 
-      const qty = toNumber(record["메뉴or옵션수량"]);
-      const revenue = toNumber(record["주문금액"]);
+    for (const [menuIndex, menu] of menus.entries()) {
+      const { productName, qty } = menu;
+      const revenue = menu.revenue + optionExtras[menuIndex];
       const key = `${storeName}${KEY_SEP}${productName}${KEY_SEP}${saleDate ?? ""}`;
 
       const existing = productGroups.get(key);
@@ -395,7 +433,7 @@ function parseBrandOrderReport(raw: Record<string, unknown>[]): ParsedSalesRepor
         existing.revenue += revenue;
       } else {
         productGroups.set(key, {
-          category: categorizeMenuName(productName),
+          category: menu.category,
           productName,
           qty,
           revenue,
