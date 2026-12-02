@@ -2,6 +2,7 @@ import "server-only";
 import { supabase } from "@/lib/supabase";
 import { OPTION_CATALOG_CATEGORIES } from "@/lib/optionPriceCatalog";
 import type { RegionStoreRow } from "@/lib/regions";
+import type { DailySummary } from "@/lib/compare";
 
 export type SalesItem = {
   id: string;
@@ -192,6 +193,25 @@ export async function getRegistrationStatus(from: string, to: string): Promise<R
     cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
   return days;
+}
+
+// 홈 화면의 "전주 같은 요일 대비" 비교용 — from~to의 날짜마다 주문 발생 매장 수·주문 수·
+// 매출·피자 판수를 날짜순으로 돌려준다. 데이터가 없는 날은 빠진다.
+// 집계는 Postgres 함수(get_daily_summary)가 한다.
+export async function getDailySummary(
+  from: string,
+  to: string,
+  store: string | null,
+  channel: string | null
+): Promise<DailySummary[]> {
+  const { data, error } = await supabase.rpc("get_daily_summary", {
+    p_from: from,
+    p_to: to,
+    p_store: store,
+    p_channel: channel,
+  });
+  if (error) throw new Error(`get_daily_summary failed: ${error.message}`);
+  return (data ?? []) as DailySummary[];
 }
 
 // 지역별 비교 화면용 — 기간 안에 주문이 있었던 매장마다 지역(시도·시군구·동네 유형)과

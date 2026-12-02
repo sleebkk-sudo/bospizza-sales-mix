@@ -7,14 +7,18 @@ import { ComboMixSection } from "@/components/ComboMixSection";
 import { OptionMixSection } from "@/components/OptionMixSection";
 import { TrendChart } from "@/components/TrendChart";
 import { UploadStatusBar } from "@/components/UploadStatusBar";
+import { WeekdayCompareTable, SAME_WEEKDAY_WEEKS } from "@/components/WeekdayCompareTable";
+import { dayLabel } from "@/components/RegistrationStatus";
 import {
   getDateBounds,
   getStoreNames,
   getChannels,
   getDashboardData,
+  getDailySummary,
   getOptionCategories,
   getRegistrationStatus,
 } from "@/lib/data";
+import { changeRate, comparisonShift, shiftDate, summarizePeriod } from "@/lib/compare";
 import { normalizeOptionName, isCatalogOption } from "@/lib/optionPriceCatalog";
 
 export const dynamic = "force-dynamic";
@@ -78,10 +82,21 @@ export default async function DashboardPage({
   const store = sp.store && sp.store !== "all" ? sp.store : null;
   const channel = sp.channel && sp.channel !== "all" ? sp.channel : null;
 
+  // 증감은 "전주 같은 요일"과 비교한다 — 비교 기간은 지금 기간을 7일 단위로 당긴 것
+  // (하루·1주일이면 7일 전). 날짜별 요약은 비교 기간까지, 하루만 볼 때는 같은 요일
+  // 몇 주치(표에 나란히 놓을 분량)까지 한 번에 받아온다.
+  const isSingleDay = from === to;
+  const shift = comparisonShift(from, to);
+  const prevFrom = shiftDate(from, -shift);
+  const prevTo = shiftDate(to, -shift);
+  const hasComparison = prevFrom >= bounds.min;
+  const summaryFrom = isSingleDay ? shiftDate(to, -7 * SAME_WEEKDAY_WEEKS) : prevFrom;
+
   // 업로드 상태는 매장·채널 필터와 무관하게 "이 기간에 파일이 올라왔는지"만 본다.
-  const [data, registrationDays] = await Promise.all([
+  const [data, registrationDays, dailySummary] = await Promise.all([
     getDashboardData(from, to, store, channel),
     getRegistrationStatus(from, to),
+    getDailySummary(summaryFrom, to, store, channel),
   ]);
   const optionCategories = getOptionCategories();
 
@@ -91,6 +106,16 @@ export default async function DashboardPage({
   const orderCount = data.orderCount;
   const avgTicket = orderCount > 0 ? Math.round(data.statsRevenue / orderCount) : null;
   const pizzasPerOrder = orderCount > 0 ? pizzaQty / orderCount : null;
+
+  // 매장당 평균은 "그날 주문이 1건 이상 잡힌 매장" 기준의 하루 평균이다 — 여러 날을 보면
+  // 날짜별 주문 발생 매장 수를 모두 더한 값으로 나눈다.
+  const cur = summarizePeriod(dailySummary, from, to);
+  const prev = hasComparison ? summarizePeriod(dailySummary, prevFrom, prevTo) : null;
+  const won = (v: number | null) => (v !== null ? `${Math.round(v).toLocaleString()}원` : null);
+  const fixed = (v: number | null, unit: string) => (v !== null ? `${v.toFixed(2)}${unit}` : null);
+  // 비교 기간에 데이터가 하나도 없으면 증감을 내지 않는다.
+  const delta = (current: number | null, previous: number | null, base: string | null) =>
+    prev && prev.days > 0 ? { rate: changeRate(current, previous), base } : undefined;
 
   const categoryTotals = new Map<string, { qty: number; revenue: number }>();
   for (const m of menuMix) {
@@ -188,13 +213,74 @@ export default async function DashboardPage({
 
       <UploadStatusBar days={registrationDays} />
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <MetricCard label="총 매출" value={`${totalRevenue.toLocaleString()}원`} role="accent" />
-        <MetricCard label="총 피자판수" value={`${pizzaQty.toLocaleString()}개`} />
-        <MetricCard label="주문 건수" value={orderCount > 0 ? `${orderCount.toLocaleString()}건` : "-"} />
-        <MetricCard label="건단가" value={avgTicket !== null ? `${avgTicket.toLocaleString()}원` : "-"} />
-        <MetricCard label="건당 판수" value={pizzasPerOrder !== null ? `${pizzasPerOrder.toFixed(2)}개` : "-"} />
-      </div>
+      <section aria-label="주요 지표" className="space-y-2">
+        <p className="text-xs text-[var(--text-secondary)]">
+          {prev && prev.days > 0 ? (
+            <>
+              증감은 전주 같은 요일 대비 · 비교 기간{" "}
+              {prevFrom === prevTo ? dayLabel(prevFrom) : `${dayLabel(prevFrom)} ~ ${dayLabel(prevTo)}`}
+            </>
+          ) : (
+            "비교할 이전 기간 데이터가 없어 증감은 표시하지 않습니다."
+          )}
+        </p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <MetricCard
+            label="총 매출"
+            value={`${totalRevenue.toLocaleString()}원`}
+            role="accent"
+            delta={delta(cur.revenue, prev?.revenue ?? null, won(prev?.revenue ?? null))}
+          />
+          <MetricCard
+            label={isSingleDay ? "주문 발생 매장" : "주문 발생 매장 (하루 평균)"}
+            value={cur.avgStores !== null ? `${Math.round(cur.avgStores).toLocaleString()}곳` : "-"}
+            delta={delta(
+              cur.avgStores,
+              prev?.avgStores ?? null,
+              prev?.avgStores != null ? `${Math.round(prev.avgStores).toLocaleString()}곳` : null
+            )}
+          />
+          <MetricCard
+            label={isSingleDay ? "매장당 판수" : "매장당 하루 판수"}
+            value={fixed(cur.pizzasPerStore, "판") ?? "-"}
+            delta={delta(cur.pizzasPerStore, prev?.pizzasPerStore ?? null, fixed(prev?.pizzasPerStore ?? null, "판"))}
+          />
+          <MetricCard
+            label={isSingleDay ? "매장당 매출" : "매장당 하루 매출"}
+            value={won(cur.revenuePerStore) ?? "-"}
+            delta={delta(cur.revenuePerStore, prev?.revenuePerStore ?? null, won(prev?.revenuePerStore ?? null))}
+          />
+          <MetricCard
+            label="총 피자판수"
+            value={`${pizzaQty.toLocaleString()}개`}
+            delta={delta(
+              cur.pizzaQty,
+              prev?.pizzaQty ?? null,
+              prev ? `${prev.pizzaQty.toLocaleString()}개` : null
+            )}
+          />
+          <MetricCard
+            label="주문 건수"
+            value={orderCount > 0 ? `${orderCount.toLocaleString()}건` : "-"}
+            delta={delta(cur.orders, prev?.orders ?? null, prev ? `${prev.orders.toLocaleString()}건` : null)}
+          />
+          <MetricCard
+            label="건단가"
+            value={avgTicket !== null ? `${avgTicket.toLocaleString()}원` : "-"}
+            delta={delta(cur.avgTicket, prev?.avgTicket ?? null, won(prev?.avgTicket ?? null))}
+          />
+          <MetricCard
+            label="건당 판수"
+            value={pizzasPerOrder !== null ? `${pizzasPerOrder.toFixed(2)}개` : "-"}
+            delta={delta(cur.pizzasPerOrder, prev?.pizzasPerOrder ?? null, fixed(prev?.pizzasPerOrder ?? null, "개"))}
+          />
+        </div>
+        <p className="text-xs text-[var(--text-muted)]">
+          매장당 평균은 그날 주문이 1건 이상 잡힌 매장 기준입니다.
+        </p>
+      </section>
+
+      <WeekdayCompareTable rows={dailySummary} from={from} to={to} />
 
       <TrendChart data={trend} />
 

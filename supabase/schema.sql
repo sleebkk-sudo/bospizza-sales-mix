@@ -309,3 +309,42 @@ left join pizzas p on p.store_name = o.store_name
 left join stores s on s.name = o.store_name
 left join first_sale f on f.store_name = o.store_name;
 $$;
+
+-- ============================================================
+-- 12. 날짜별 요약 함수 — 홈 화면의 "전주 같은 요일 대비" 비교용. 날짜마다 주문 발생 매장 수·
+--     주문 수·매출·피자 판수를 jsonb 배열로 돌려준다 (src/lib/data.ts getDailySummary).
+--     stores는 그날 주문이 1건 이상 잡힌 매장 수 — 채널을 합쳐 한 매장은 한 번만 센다.
+-- ============================================================
+create or replace function get_daily_summary(p_from date, p_to date, p_store text default null, p_channel text default null)
+returns jsonb
+language sql
+stable
+as $$
+with stats as (
+  select sale_date,
+         count(distinct store_name) as stores,
+         sum(order_count) as orders,
+         sum(total_revenue) as revenue
+  from store_daily_stats
+  where sale_date between p_from and p_to
+    and (p_store is null or store_name = p_store)
+    and (p_channel is null or channel = p_channel)
+  group by sale_date
+),
+pizzas as (
+  select sale_date, sum(qty) as pizza_qty
+  from menu_sales_items
+  where category = '피자'
+    and sale_date between p_from and p_to
+    and (p_store is null or store_name = p_store)
+    and (p_channel is null or channel = p_channel)
+  group by sale_date
+)
+select coalesce(jsonb_agg(jsonb_build_object(
+  'date', to_char(s.sale_date, 'YYYY-MM-DD'),
+  'stores', s.stores, 'orders', s.orders, 'revenue', s.revenue,
+  'pizzaQty', coalesce(p.pizza_qty, 0)
+) order by s.sale_date), '[]'::jsonb)
+from stats s
+left join pizzas p on p.sale_date = s.sale_date;
+$$;
