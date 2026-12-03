@@ -21,7 +21,17 @@ import {
   getBaeminTotalDaily,
 } from "@/lib/data";
 import { BaeminTotalSection } from "@/components/BaeminTotalSection";
-import { changeRate, comparisonShift, daysInRange, shiftDate, summarizePeriod } from "@/lib/compare";
+import {
+  AVERAGE_WEEKS,
+  changeRate,
+  comparisonShift,
+  daysInRange,
+  mean,
+  priorPeriods,
+  shiftDate,
+  summarizePeriod,
+} from "@/lib/compare";
+import { KeyMetricCard } from "@/components/KeyMetricCard";
 import { DecliningStores } from "@/components/DecliningStores";
 import { normalizeOptionName, isCatalogOption } from "@/lib/optionPriceCatalog";
 
@@ -86,15 +96,18 @@ export default async function DashboardPage({
   const store = sp.store && sp.store !== "all" ? sp.store : null;
   const channel = sp.channel && sp.channel !== "all" ? sp.channel : null;
 
-  // 증감은 "전주 같은 요일"과 비교한다 — 비교 기간은 지금 기간을 7일 단위로 당긴 것
-  // (하루·1주일이면 7일 전). 날짜별 요약은 비교 기간까지, 하루만 볼 때는 같은 요일
-  // 몇 주치(표에 나란히 놓을 분량)까지 한 번에 받아온다.
+  // 증감은 "전주 같은 요일", "최근 4주 같은 요일 평균" 두 가지와 비교한다 — 비교 기간은
+  // 지금 기간을 7일 단위로 당긴 것(하루·1주일이면 7일 전)이고, 4주 평균은 그렇게 1~4번
+  // 당긴 기간들의 평균이다. 날짜별 요약은 그 4번째 기간까지, 하루만 볼 때는 표에 나란히
+  // 놓을 같은 요일 몇 주치와 그 각각의 4주 전까지 한 번에 받아온다.
   const isSingleDay = from === to;
   const shift = comparisonShift(from, to);
   const prevFrom = shiftDate(from, -shift);
   const prevTo = shiftDate(to, -shift);
   const hasComparison = prevFrom >= bounds.min;
-  const summaryFrom = isSingleDay ? shiftDate(to, -7 * SAME_WEEKDAY_WEEKS) : prevFrom;
+  const summaryFrom = isSingleDay
+    ? shiftDate(to, -7 * (SAME_WEEKDAY_WEEKS + AVERAGE_WEEKS))
+    : shiftDate(from, -shift * AVERAGE_WEEKS);
 
   // "주문이 줄어든 기존 매장" 표는 매장 하나하나를 비교하므로 하루치로는 편차가 너무 크다 —
   // 1주일보다 짧은 기간을 보고 있으면 끝 날짜까지의 최근 7일로 넓혀서 비교한다.
@@ -130,7 +143,13 @@ export default async function DashboardPage({
   // 날짜별 주문 발생 매장 수를 모두 더한 값으로 나눈다.
   const cur = summarizePeriod(dailySummary, from, to);
   const prev = hasComparison ? summarizePeriod(dailySummary, prevFrom, prevTo) : null;
-  const won = (v: number | null) => (v !== null ? `${Math.round(v).toLocaleString()}원` : null);
+  // 최근 4주 같은 요일 평균 — 데이터가 온전히 있는 주만 평균한다 (4주보다 적을 수 있다).
+  const prior = priorPeriods(dailySummary, from, to, shift);
+  const avgRevenue = mean(prior.map((p) => p.revenue));
+  const avgPizzasPerStore = mean(prior.map((p) => p.pizzasPerStore));
+  const averageLabel =
+    prior.length === AVERAGE_WEEKS ? "최근 4주 같은 요일 평균 대비" : `최근 ${prior.length}주 같은 요일 평균 대비`;
+  const won =(v: number | null) => (v !== null ? `${Math.round(v).toLocaleString()}원` : null);
   const fixed = (v: number | null, unit: string) => (v !== null ? `${v.toFixed(2)}${unit}` : null);
   // 비교 기간에 데이터가 하나도 없으면 증감을 내지 않는다.
   const delta = (current: number | null, previous: number | null, base: string | null) =>
@@ -232,25 +251,69 @@ export default async function DashboardPage({
 
       <UploadStatusBar days={registrationDays} />
 
-      <section aria-label="주요 지표" className="space-y-2">
-        <p className="text-xs text-[var(--text-secondary)]">
-          {prev && prev.days > 0 ? (
-            <>
-              증감은 전주 같은 요일 대비 · 비교 기간{" "}
-              {prevFrom === prevTo ? dayLabel(prevFrom) : `${dayLabel(prevFrom)} ~ ${dayLabel(prevTo)}`} · 메뉴별
-              리포트 기준 (배민은 동의 매장만)
-            </>
-          ) : (
-            "비교할 이전 기간 데이터가 없어 증감은 표시하지 않습니다."
-          )}
-        </p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <MetricCard
+      <section aria-label="핵심 지표" className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <KeyMetricCard
             label="총 매출"
             value={`${totalRevenue.toLocaleString()}원`}
-            role="accent"
-            delta={delta(cur.revenue, prev?.revenue ?? null, won(prev?.revenue ?? null))}
+            comparisons={
+              prev && prev.days > 0
+                ? [
+                    { label: "전주 같은 요일 대비", rate: changeRate(cur.revenue, prev.revenue), base: won(prev.revenue) },
+                    ...(prior.length > 0
+                      ? [{ label: averageLabel, rate: changeRate(cur.revenue, avgRevenue), base: won(avgRevenue) }]
+                      : []),
+                  ]
+                : []
+            }
           />
+          <KeyMetricCard
+            label={isSingleDay ? "매장당 판수" : "매장당 하루 판수"}
+            value={fixed(cur.pizzasPerStore, "판") ?? "-"}
+            comparisons={
+              prev && prev.days > 0
+                ? [
+                    {
+                      label: "전주 같은 요일 대비",
+                      rate: changeRate(cur.pizzasPerStore, prev.pizzasPerStore),
+                      base: fixed(prev.pizzasPerStore, "판"),
+                    },
+                    ...(prior.length > 0
+                      ? [
+                          {
+                            label: averageLabel,
+                            rate: changeRate(cur.pizzasPerStore, avgPizzasPerStore),
+                            base: fixed(avgPizzasPerStore, "판"),
+                          },
+                        ]
+                      : []),
+                  ]
+                : []
+            }
+          />
+        </div>
+        <p className="text-xs text-[var(--text-muted)]">
+          {prev && prev.days > 0 ? (
+            <>
+              전주 비교 기간 {prevFrom === prevTo ? dayLabel(prevFrom) : `${dayLabel(prevFrom)} ~ ${dayLabel(prevTo)}`} ·{" "}
+            </>
+          ) : (
+            "비교할 이전 기간 데이터가 없어 증감은 표시하지 않습니다. · "
+          )}
+          매장당 판수는 그날 주문이 1건 이상 잡힌 매장 기준 · 메뉴별 리포트 기준(배민은 동의 매장만)
+        </p>
+      </section>
+
+      <WeekdayCompareTable rows={dailySummary} from={from} to={to} />
+
+      <details className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4 [&[open]>summary]:mb-4">
+        <summary className="cursor-pointer select-none text-sm font-medium">
+          다른 지표{" "}
+          <span className="text-xs font-normal text-[var(--text-muted)]">
+            주문 발생 매장 · 매장당 매출 · 피자판수 · 주문 건수 · 건단가 · 건당 판수
+          </span>
+        </summary>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <MetricCard
             label={isSingleDay ? "주문 발생 매장" : "주문 발생 매장 (하루 평균)"}
             value={cur.avgStores !== null ? `${Math.round(cur.avgStores).toLocaleString()}곳` : "-"}
@@ -261,11 +324,6 @@ export default async function DashboardPage({
             )}
           />
           <MetricCard
-            label={isSingleDay ? "매장당 판수" : "매장당 하루 판수"}
-            value={fixed(cur.pizzasPerStore, "판") ?? "-"}
-            delta={delta(cur.pizzasPerStore, prev?.pizzasPerStore ?? null, fixed(prev?.pizzasPerStore ?? null, "판"))}
-          />
-          <MetricCard
             label={isSingleDay ? "매장당 매출" : "매장당 하루 매출"}
             value={won(cur.revenuePerStore) ?? "-"}
             delta={delta(cur.revenuePerStore, prev?.revenuePerStore ?? null, won(prev?.revenuePerStore ?? null))}
@@ -273,11 +331,7 @@ export default async function DashboardPage({
           <MetricCard
             label="총 피자판수"
             value={`${pizzaQty.toLocaleString()}개`}
-            delta={delta(
-              cur.pizzaQty,
-              prev?.pizzaQty ?? null,
-              prev ? `${prev.pizzaQty.toLocaleString()}개` : null
-            )}
+            delta={delta(cur.pizzaQty, prev?.pizzaQty ?? null, prev ? `${prev.pizzaQty.toLocaleString()}개` : null)}
           />
           <MetricCard
             label="주문 건수"
@@ -295,21 +349,15 @@ export default async function DashboardPage({
             delta={delta(cur.pizzasPerOrder, prev?.pizzasPerOrder ?? null, fixed(prev?.pizzasPerOrder ?? null, "개"))}
           />
         </div>
-        <p className="text-xs text-[var(--text-muted)]">
-          매장당 평균은 그날 주문이 1건 이상 잡힌 매장 기준입니다.
-        </p>
-      </section>
-
-      <WeekdayCompareTable rows={dailySummary} from={from} to={to} />
+        <p className="text-xs text-[var(--text-muted)] mt-3">증감은 전주 같은 요일 대비입니다.</p>
+      </details>
 
       {showBaeminTotal && (
         <BaeminTotalSection
           rows={baeminTotal}
           from={from}
           to={to}
-          prevFrom={prevFrom}
-          prevTo={prevTo}
-          hasComparison={hasComparison}
+          shift={shift}
           mixDays={registrationDays}
           showEmptyNote={to === bounds.max}
         />

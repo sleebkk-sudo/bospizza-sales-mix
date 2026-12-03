@@ -72,6 +72,28 @@ export function summarizePeriod(rows: DailySummary[], from: string, to: string):
   };
 }
 
+// "최근 4주 같은 요일 평균"에 쓰는 주 수.
+export const AVERAGE_WEEKS = 4;
+
+// 지금 기간(from~to)을 shift일씩 1~4번 당긴 기간들의 요약 — "최근 4주 같은 요일 평균"의 재료.
+// 데이터가 지금 기간보다 적게 들어 있는 기간(파일이 빠진 주, 데이터 시작 전)은 평균을
+// 끌어내리므로 뺀다. 그래서 4개보다 적게 돌아올 수 있다.
+export function priorPeriods(rows: DailySummary[], from: string, to: string, shift: number): PeriodSummary[] {
+  const currentDays = summarizePeriod(rows, from, to).days;
+  const periods: PeriodSummary[] = [];
+  for (let k = 1; k <= AVERAGE_WEEKS; k++) {
+    const p = summarizePeriod(rows, shiftDate(from, -shift * k), shiftDate(to, -shift * k));
+    if (p.days > 0 && p.days >= currentDays) periods.push(p);
+  }
+  return periods;
+}
+
+// null을 뺀 평균. 값이 하나도 없으면 null.
+export function mean(values: (number | null)[]): number | null {
+  const nums = values.filter((v): v is number => v !== null);
+  return nums.length > 0 ? nums.reduce((s, v) => s + v, 0) / nums.length : null;
+}
+
 // 증감률(0.1 = +10%). 비교값이 없거나 0이면 계산할 수 없어 null.
 export function changeRate(current: number | null, previous: number | null): number | null {
   if (current === null || previous === null || previous === 0) return null;
