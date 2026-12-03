@@ -348,3 +348,45 @@ select coalesce(jsonb_agg(jsonb_build_object(
 from stats s
 left join pizzas p on p.sale_date = s.sale_date;
 $$;
+
+-- ============================================================
+-- 13. 매장별 기간 비교 함수 — 홈 화면의 "주문이 줄어든 기존 매장" 표용. 비교 기간(p_prev_*)에
+--     주문이 있었던 매장마다 비교 기간과 이번 기간(p_from~p_to)의 주문 수·매출을 jsonb 배열로
+--     돌려준다 (src/lib/data.ts getStoreCompare). 같은 조건으로 비교하려고 이번 기간 값은
+--     "비교 기간에 그 매장 주문이 있었던 배달앱"만 더한다 — 배민 동의가 새로 들어와 한쪽
+--     앱 데이터가 갑자기 생긴 매장이 늘어난 것처럼 보이지 않게.
+-- ============================================================
+create or replace function get_store_compare(p_from date, p_to date, p_prev_from date, p_prev_to date, p_channel text default null)
+returns jsonb
+language sql
+stable
+as $$
+with prev as (
+  select store_name, channel, sum(order_count) as orders, sum(total_revenue) as revenue
+  from store_daily_stats
+  where sale_date between p_prev_from and p_prev_to
+    and (p_channel is null or channel = p_channel)
+  group by store_name, channel
+),
+cur as (
+  select store_name, channel, sum(order_count) as orders, sum(total_revenue) as revenue
+  from store_daily_stats
+  where sale_date between p_from and p_to
+    and (p_channel is null or channel = p_channel)
+  group by store_name, channel
+),
+per_store as (
+  select p.store_name,
+         sum(p.orders) as prev_orders, sum(p.revenue) as prev_revenue,
+         coalesce(sum(c.orders), 0) as orders, coalesce(sum(c.revenue), 0) as revenue
+  from prev p
+  left join cur c on c.store_name = p.store_name and c.channel = p.channel
+  group by p.store_name
+)
+select coalesce(jsonb_agg(jsonb_build_object(
+  'storeName', store_name,
+  'prevOrders', prev_orders, 'prevRevenue', prev_revenue,
+  'orders', orders, 'revenue', revenue
+)), '[]'::jsonb)
+from per_store;
+$$;

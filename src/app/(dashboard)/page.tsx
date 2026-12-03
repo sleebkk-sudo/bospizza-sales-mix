@@ -17,8 +17,10 @@ import {
   getDailySummary,
   getOptionCategories,
   getRegistrationStatus,
+  getStoreCompare,
 } from "@/lib/data";
-import { changeRate, comparisonShift, shiftDate, summarizePeriod } from "@/lib/compare";
+import { changeRate, comparisonShift, daysInRange, shiftDate, summarizePeriod } from "@/lib/compare";
+import { DecliningStores } from "@/components/DecliningStores";
 import { normalizeOptionName, isCatalogOption } from "@/lib/optionPriceCatalog";
 
 export const dynamic = "force-dynamic";
@@ -92,11 +94,21 @@ export default async function DashboardPage({
   const hasComparison = prevFrom >= bounds.min;
   const summaryFrom = isSingleDay ? shiftDate(to, -7 * SAME_WEEKDAY_WEEKS) : prevFrom;
 
+  // "주문이 줄어든 기존 매장" 표는 매장 하나하나를 비교하므로 하루치로는 편차가 너무 크다 —
+  // 1주일보다 짧은 기간을 보고 있으면 끝 날짜까지의 최근 7일로 넓혀서 비교한다.
+  // 매장을 하나 골라 보고 있을 때는 의미가 없어 내지 않는다.
+  const declineFrom = daysInRange(from, to) >= 7 ? from : shiftDate(to, -6);
+  const declineShift = comparisonShift(declineFrom, to);
+  const declinePrevFrom = shiftDate(declineFrom, -declineShift);
+  const declinePrevTo = shiftDate(to, -declineShift);
+  const showDecline = !store && declinePrevFrom >= bounds.min;
+
   // 업로드 상태는 매장·채널 필터와 무관하게 "이 기간에 파일이 올라왔는지"만 본다.
-  const [data, registrationDays, dailySummary] = await Promise.all([
+  const [data, registrationDays, dailySummary, storeCompare] = await Promise.all([
     getDashboardData(from, to, store, channel),
     getRegistrationStatus(from, to),
     getDailySummary(summaryFrom, to, store, channel),
+    showDecline ? getStoreCompare(declineFrom, to, declinePrevFrom, declinePrevTo, channel) : Promise.resolve([]),
   ]);
   const optionCategories = getOptionCategories();
 
@@ -283,6 +295,17 @@ export default async function DashboardPage({
       <WeekdayCompareTable rows={dailySummary} from={from} to={to} />
 
       <TrendChart data={trend} />
+
+      {showDecline && (
+        <DecliningStores
+          rows={storeCompare}
+          from={declineFrom}
+          to={to}
+          prevFrom={declinePrevFrom}
+          prevTo={declinePrevTo}
+          channel={channel}
+        />
+      )}
 
       {!store && storeMix.length > 0 && (
         <div className="bg-[var(--surface-2)] border border-[var(--border)] rounded-xl p-4 overflow-x-auto">

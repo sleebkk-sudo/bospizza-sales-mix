@@ -10,6 +10,15 @@ export type DailySummary = {
   pizzaQty: number;
 };
 
+// 매장 하나의 비교 기간 대비 이번 기간 주문 수·매출 (get_store_compare).
+export type StoreCompareRow = {
+  storeName: string;
+  prevOrders: number;
+  prevRevenue: number;
+  orders: number;
+  revenue: number;
+};
+
 export type PeriodSummary = {
   // 기간 안에서 데이터가 있는 날 수.
   days: number;

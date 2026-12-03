@@ -2,7 +2,7 @@ import "server-only";
 import { supabase } from "@/lib/supabase";
 import { OPTION_CATALOG_CATEGORIES } from "@/lib/optionPriceCatalog";
 import type { RegionStoreRow } from "@/lib/regions";
-import type { DailySummary } from "@/lib/compare";
+import type { DailySummary, StoreCompareRow } from "@/lib/compare";
 
 export type SalesItem = {
   id: string;
@@ -212,6 +212,27 @@ export async function getDailySummary(
   });
   if (error) throw new Error(`get_daily_summary failed: ${error.message}`);
   return (data ?? []) as DailySummary[];
+}
+
+// 홈 화면의 "주문이 줄어든 기존 매장" 표용 — 비교 기간에 주문이 있었던 매장마다 비교 기간과
+// 이번 기간의 주문 수·매출을 돌려준다. 이번 기간 값은 비교 기간에 그 매장 주문이 있었던
+// 배달앱만 더한 값이다. 집계는 Postgres 함수(get_store_compare)가 한다.
+export async function getStoreCompare(
+  from: string,
+  to: string,
+  prevFrom: string,
+  prevTo: string,
+  channel: string | null
+): Promise<StoreCompareRow[]> {
+  const { data, error } = await supabase.rpc("get_store_compare", {
+    p_from: from,
+    p_to: to,
+    p_prev_from: prevFrom,
+    p_prev_to: prevTo,
+    p_channel: channel,
+  });
+  if (error) throw new Error(`get_store_compare failed: ${error.message}`);
+  return (data ?? []) as StoreCompareRow[];
 }
 
 // 지역별 비교 화면용 — 기간 안에 주문이 있었던 매장마다 지역(시도·시군구·동네 유형)과
