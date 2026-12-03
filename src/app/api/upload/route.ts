@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { parseSalesReport } from "@/lib/parseSalesReport";
 import { tryParseReviewReport } from "@/lib/parseReviewReport";
+import { tryParseBaeminTotal } from "@/lib/parseBaeminTotal";
 import { insertReviews } from "@/lib/data";
 import { supabase } from "@/lib/supabase";
 
@@ -24,6 +25,49 @@ export async function POST(request: NextRequest) {
   }
 
   const buffer = await file.arrayBuffer();
+
+  // 배민 "통합 주문 현황"(미동의 매장까지 포함한 브랜드 전체 일별 합계)은 메뉴 행이 없는
+  // 전혀 다른 모양이라 baemin_total_daily에 날짜별로 따로 저장한다. 같은 날짜를 다시 올리면
+  // 덮어쓴다.
+  let totalRows;
+  try {
+    totalRows = tryParseBaeminTotal(buffer);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "파일을 읽지 못했습니다.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+
+  if (totalRows) {
+    const { error } = await supabase.from("baemin_total_daily").upsert(
+      totalRows.map((r) => ({
+        sale_date: r.saleDate,
+        order_count: r.orderCount,
+        revenue: r.revenue,
+        store_count: r.storeCount,
+        customer_count: r.customerCount,
+        coupon_amount: r.couponAmount,
+        cancel_count: r.cancelCount,
+        cancel_customer: r.cancelCustomer,
+        cancel_owner: r.cancelOwner,
+        cancel_other: r.cancelOther,
+        uploaded_at: new Date().toISOString(),
+      })),
+      { onConflict: "sale_date" }
+    );
+    if (error) {
+      return NextResponse.json({ error: `배민 전체 매출 저장 실패: ${error.message}` }, { status: 500 });
+    }
+    const dates = totalRows.map((r) => r.saleDate).sort();
+    return NextResponse.json({
+      ok: true,
+      kind: "baemin_total",
+      rows: totalRows.length,
+      totalRevenue: totalRows.reduce((s, r) => s + r.revenue, 0),
+      periodStart: dates[0],
+      periodEnd: dates[dates.length - 1],
+      channels: ["배민 전체"],
+    });
+  }
 
   // 리뷰 리포트(배민 "리뷰 목록" CSV 등)는 매출 리포트와 완전히 다른 테이블
   // (reviews)에 저장되고, 기간 스냅샷 개념도 없다 — 헤더로 먼저 판별해서

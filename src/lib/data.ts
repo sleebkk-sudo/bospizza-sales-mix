@@ -235,6 +235,45 @@ export async function getStoreCompare(
   return (data ?? []) as StoreCompareRow[];
 }
 
+export type BaeminTotalDay = {
+  date: string;
+  orders: number;
+  revenue: number;
+  stores: number;
+  couponAmount: number | null;
+  cancelCount: number | null;
+};
+
+// 홈 화면의 "배민 전체" 영역용 — 배민 "통합 주문 현황" 파일로 등록된 날짜별 합계
+// (미동의 매장 포함)를 날짜순으로 돌려준다. 등록되지 않은 날은 빠진다.
+export async function getBaeminTotalDaily(from: string, to: string): Promise<BaeminTotalDay[]> {
+  type Row = {
+    sale_date: string;
+    order_count: number;
+    revenue: number;
+    store_count: number;
+    coupon_amount: number | null;
+    cancel_count: number | null;
+  };
+  const rows = await fetchAllRows<Row>((rangeFrom, rangeTo) =>
+    supabase
+      .from("baemin_total_daily")
+      .select("sale_date, order_count, revenue, store_count, coupon_amount, cancel_count")
+      .gte("sale_date", from)
+      .lte("sale_date", to)
+      .order("sale_date", { ascending: true })
+      .range(rangeFrom, rangeTo) as unknown as PromiseLike<{ data: Row[] | null }>
+  );
+  return rows.map((r) => ({
+    date: r.sale_date,
+    orders: r.order_count,
+    revenue: Number(r.revenue),
+    stores: r.store_count,
+    couponAmount: r.coupon_amount === null ? null : Number(r.coupon_amount),
+    cancelCount: r.cancel_count,
+  }));
+}
+
 // 지역별 비교 화면용 — 기간 안에 주문이 있었던 매장마다 지역(시도·시군구·동네 유형)과
 // 주문 수·매출·피자 판수를 돌려준다. 집계는 Postgres 함수(get_region_stats)가 한다.
 export async function getRegionStats(from: string, to: string, channel: string | null): Promise<RegionStoreRow[]> {

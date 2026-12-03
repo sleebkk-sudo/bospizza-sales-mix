@@ -140,7 +140,7 @@ export function UploadForm() {
         }`}
       >
         <p className="text-sm text-[var(--text-secondary)] mb-3">
-          요기요·배민 매출 파일이나 배민 리뷰 목록 파일을 여기로 드래그하세요. 여러 개를 한
+          요기요·배민 매출 파일, 배민 통합 주문 현황 파일, 배민 리뷰 목록 파일을 여기로 드래그하세요. 여러 개를 한
           번에 담을 수 있고, 아래 &quot;등록&quot; 버튼을 눌러야 반영됩니다.
         </p>
         <label className="inline-block h-9 px-4 leading-9 rounded-md border border-[var(--border-strong)] bg-[var(--surface-2)] text-sm font-medium cursor-pointer">

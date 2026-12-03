@@ -18,7 +18,9 @@ import {
   getOptionCategories,
   getRegistrationStatus,
   getStoreCompare,
+  getBaeminTotalDaily,
 } from "@/lib/data";
+import { BaeminTotalSection } from "@/components/BaeminTotalSection";
 import { changeRate, comparisonShift, daysInRange, shiftDate, summarizePeriod } from "@/lib/compare";
 import { DecliningStores } from "@/components/DecliningStores";
 import { normalizeOptionName, isCatalogOption } from "@/lib/optionPriceCatalog";
@@ -104,11 +106,16 @@ export default async function DashboardPage({
   const showDecline = !store && declinePrevFrom >= bounds.min;
 
   // 업로드 상태는 매장·채널 필터와 무관하게 "이 기간에 파일이 올라왔는지"만 본다.
-  const [data, registrationDays, dailySummary, storeCompare] = await Promise.all([
+  // "배민 전체"(미동의 매장 포함 합계)는 매장·메뉴 단위가 없는 자료라 매장을 골랐거나
+  // 다른 배달앱만 보고 있을 때는 내지 않는다.
+  const showBaeminTotal = !store && (channel === null || channel === "배민");
+
+  const [data, registrationDays, dailySummary, storeCompare, baeminTotal] = await Promise.all([
     getDashboardData(from, to, store, channel),
     getRegistrationStatus(from, to),
     getDailySummary(summaryFrom, to, store, channel),
     showDecline ? getStoreCompare(declineFrom, to, declinePrevFrom, declinePrevTo, channel) : Promise.resolve([]),
+    showBaeminTotal ? getBaeminTotalDaily(summaryFrom, to) : Promise.resolve([]),
   ]);
   const optionCategories = getOptionCategories();
 
@@ -230,7 +237,8 @@ export default async function DashboardPage({
           {prev && prev.days > 0 ? (
             <>
               증감은 전주 같은 요일 대비 · 비교 기간{" "}
-              {prevFrom === prevTo ? dayLabel(prevFrom) : `${dayLabel(prevFrom)} ~ ${dayLabel(prevTo)}`}
+              {prevFrom === prevTo ? dayLabel(prevFrom) : `${dayLabel(prevFrom)} ~ ${dayLabel(prevTo)}`} · 메뉴별
+              리포트 기준 (배민은 동의 매장만)
             </>
           ) : (
             "비교할 이전 기간 데이터가 없어 증감은 표시하지 않습니다."
@@ -293,6 +301,19 @@ export default async function DashboardPage({
       </section>
 
       <WeekdayCompareTable rows={dailySummary} from={from} to={to} />
+
+      {showBaeminTotal && (
+        <BaeminTotalSection
+          rows={baeminTotal}
+          from={from}
+          to={to}
+          prevFrom={prevFrom}
+          prevTo={prevTo}
+          hasComparison={hasComparison}
+          mixDays={registrationDays}
+          showEmptyNote={to === bounds.max}
+        />
+      )}
 
       <TrendChart data={trend} />
 

@@ -350,6 +350,26 @@ left join pizzas p on p.sale_date = s.sale_date;
 $$;
 
 -- ============================================================
+-- 14. 배민 전체 일별 합계 — 배민 "통합 주문 현황" 일간 파일. 업주 동의 여부와 상관없이
+--     브랜드 전체 가게를 합친 하루치 주문 수·주문 금액·주문발생 가게 수라서, 동의 매장만
+--     들어오는 메뉴별 리포트(store_daily_stats)보다 조금 크다. 메뉴·매장 단위 내용은 없다.
+--     홈 화면의 "배민 전체" 영역이 쓴다 (src/lib/data.ts getBaeminTotalDaily).
+-- ============================================================
+create table if not exists baemin_total_daily (
+  sale_date date primary key,
+  order_count integer not null,
+  revenue bigint not null,
+  store_count integer not null,
+  customer_count integer,
+  coupon_amount bigint,
+  cancel_count integer,
+  cancel_customer integer,
+  cancel_owner integer,
+  cancel_other integer,
+  uploaded_at timestamptz not null default now()
+);
+
+-- ============================================================
 -- 13. 매장별 기간 비교 함수 — 홈 화면의 "주문이 줄어든 기존 매장" 표용. 비교 기간(p_prev_*)에
 --     주문이 있었던 매장마다 비교 기간과 이번 기간(p_from~p_to)의 주문 수·매출을 jsonb 배열로
 --     돌려준다 (src/lib/data.ts getStoreCompare). 같은 조건으로 비교하려고 이번 기간 값은
